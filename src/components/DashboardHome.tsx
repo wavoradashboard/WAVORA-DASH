@@ -95,71 +95,119 @@ export default function DashboardHome({
     >
       {/* Upper Header Banner: Custom VIP Executive Banner for Premium/Elite Users */}
       {isPremiumUser ? (
-        <motion.div 
-          variants={itemVariants} 
-          className="relative p-6 sm:p-8 bg-gradient-to-r from-[#0d0e1c] via-[#14102b] to-[#0c1824] rounded-3xl border-2 border-amber-500/40 shadow-2xl shadow-indigo-950/60 overflow-hidden"
+        <motion.div
+          variants={itemVariants}
+          className="relative p-6 sm:p-8 lg:p-9 bg-[#070812] rounded-3xl border border-[#6366F1]/40 shadow-[0_24px_80px_-20px_rgba(99,102,241,0.45)] overflow-hidden group"
           id="vip_executive_hero_banner"
         >
-          {/* Ambient Glow Effects */}
-          <div className="absolute -top-24 -right-24 w-96 h-96 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
+          {/* Top Metallic Shimmer Hairline */}
+          <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-[#818CF8]/90 to-transparent pointer-events-none" />
+          <div className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-violet-400/40 to-transparent pointer-events-none" />
 
-          <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-            <div className="space-y-3 max-w-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-3 py-1 bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase tracking-widest rounded-full flex items-center gap-1.5 shadow-md shadow-amber-500/10">
-                  <Crown className="w-3.5 h-3.5 text-amber-400 animate-bounce" />
-                  Wavora Live VIP Elite Executive Member
+          {/* Architectural Grid & Atmospheric Prism Glows */}
+          <div
+            className="absolute inset-0 opacity-[0.07] pointer-events-none"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(255,255,255,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.35) 1px, transparent 1px)',
+              backgroundSize: '32px 32px'
+            }}
+          />
+          <div className="absolute -top-28 -right-20 w-[420px] h-[420px] bg-[radial-gradient(circle,rgba(99,102,241,0.28)_0%,rgba(139,92,246,0.14)_45%,transparent_70%)] blur-2xl pointer-events-none" />
+          <div className="absolute -bottom-32 -left-24 w-[380px] h-[380px] bg-[radial-gradient(circle,rgba(99,102,241,0.22)_0%,rgba(16,185,129,0.08)_50%,transparent_72%)] blur-2xl pointer-events-none" />
+
+          {/* Etched Vinyl Disc Silhouette Accent */}
+          <motion.div
+            animate={{ rotate: 360 }}
+            transition={{ duration: 48, repeat: Infinity, ease: 'linear' }}
+            className="hidden lg:flex items-center justify-center absolute -right-20 top-1/2 -translate-y-1/2 w-80 h-80 rounded-full border border-indigo-400/15 bg-[radial-gradient(circle,transparent_28%,rgba(255,255,255,0.025)_29%,transparent_31%,rgba(255,255,255,0.02)_44%,transparent_46%,rgba(99,102,241,0.06)_62%,transparent_64%)] pointer-events-none"
+          >
+            <div className="w-20 h-20 rounded-full border border-indigo-400/25 bg-indigo-500/[0.06]" />
+          </motion.div>
+
+          <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-7">
+            <div className="space-y-4 max-w-2xl">
+              {/* Sleek Executive Eyebrow */}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="px-3 py-1 bg-gradient-to-r from-[#6366F1]/25 via-indigo-400/10 to-transparent border border-[#6366F1]/45 text-indigo-200 text-[10px] font-black uppercase tracking-[0.18em] rounded-lg flex items-center gap-1.5 backdrop-blur-md">
+                  <Crown className="w-3.5 h-3.5 text-[#818CF8]" />
+                  VIP Elite Executive
                 </span>
-                <span className="px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase tracking-widest rounded-full flex items-center gap-1">
+                <span className="px-3 py-1 bg-white/[0.04] border border-white/15 text-emerald-300 text-[10px] font-bold uppercase tracking-[0.14em] rounded-lg flex items-center gap-1.5 backdrop-blur-md">
                   <Zap className="w-3 h-3 text-emerald-400" />
-                  24-Hour Priority Express Ingestion
+                  24H Priority Ingestion
                 </span>
               </div>
 
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white uppercase tracking-tight" id="home_welcome_header_vip">
-                Welcome, <span className="text-white">{currentUser.artistName}</span>
-              </h2>
+              {/* Luminous Platinum-Indigo Headline */}
+              <div className="space-y-1.5">
+                <h2
+                  className="text-3xl sm:text-4xl lg:text-[42px] font-black uppercase tracking-tight leading-[1.05]"
+                  id="home_welcome_header_vip"
+                >
+                  <span className="text-white/75 font-bold mr-2">Welcome,</span>
+                  <span className="bg-gradient-to-r from-white via-indigo-200 to-[#818CF8] bg-clip-text text-transparent drop-shadow-[0_2px_20px_rgba(99,102,241,0.35)]">
+                    {currentUser.artistName}
+                  </span>
+                </h2>
 
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
-                Your account is configured on the <strong className="text-amber-300 font-bold">Wavora VIP Elite Tier</strong>. Enjoy 24-hour fast-track DSP distribution, direct royalty payouts, direct SoundExchange sync, and a dedicated VIP account concierge desk.
-              </p>
+                <p className="text-xs sm:text-sm text-slate-300/90 leading-relaxed max-w-xl">
+                  Your desk runs on the <span className="text-[#818CF8] font-bold">Wavora VIP Elite Tier</span> — priority 24-hour DSP delivery, direct SoundExchange sync, and concierge label operations.
+                </p>
+              </div>
 
-              {/* VIP Executive Status Pill Bar */}
-              <div className="pt-1 flex flex-wrap items-center gap-3 text-xs text-slate-300 font-semibold">
-                <div className="flex items-center gap-1.5 bg-black/50 px-3 py-1.5 rounded-xl border border-white/10">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>VIP Direct Royalty Pipeline</span>
+              {/* Frosted Glass Capability Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                <div className="flex items-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] transition-colors backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
+                  <div className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 shrink-0">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-white truncate">Direct Pipeline</div>
+                    <div className="text-[10px] text-slate-400 truncate">Instant statement ledger</div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 bg-black/50 px-3 py-1.5 rounded-xl border border-white/10">
-                  <Headphones className="w-4 h-4 text-indigo-400" />
-                  <span>24-Bit / 96kHz Lossless & Atmos Ready</span>
+
+                <div className="flex items-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] transition-colors backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
+                  <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-300 shrink-0">
+                    <Headphones className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-white truncate">24-Bit / 96kHz</div>
+                    <div className="text-[10px] text-slate-400 truncate">Lossless & Atmos ready</div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 bg-black/50 px-3 py-1.5 rounded-xl border border-white/10">
-                  <Award className="w-4 h-4 text-amber-400" />
-                  <span>VIP Account Manager Assigned</span>
+
+                <div className="flex items-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] transition-colors backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
+                  <div className="p-1.5 rounded-lg bg-violet-500/15 text-violet-300 shrink-0">
+                    <Award className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-white truncate">VIP Concierge</div>
+                    <div className="text-[10px] text-slate-400 truncate">Dedicated desk support</div>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Launch VIP Fast-Track Button */}
-            <div className="w-full lg:w-auto flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
+            {/* Sculpted Executive Action Stack */}
+            <div className="w-full lg:w-64 flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setCurrentTab('new-release')}
-                className="cursor-pointer px-6 py-3.5 bg-gradient-to-r from-amber-400 via-amber-300 to-emerald-400 hover:from-amber-300 hover:to-emerald-300 text-black font-black text-xs uppercase tracking-tight rounded-2xl shadow-xl shadow-amber-500/20 flex items-center justify-center gap-2 transition transform active:scale-95"
+                className="cursor-pointer w-full px-5 py-3.5 bg-gradient-to-r from-indigo-300 via-[#818CF8] to-violet-300 hover:from-white hover:via-indigo-200 hover:to-indigo-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl shadow-[0_10px_35px_-5px_rgba(99,102,241,0.5)] flex items-center justify-center gap-2 transition transform hover:-translate-y-0.5 active:scale-95 whitespace-nowrap"
                 id="btn_home_quick_launch_vip"
               >
-                <Play className="w-4 h-4 fill-black" /> Distribute Fast-Track Release
+                <Play className="w-4 h-4 fill-black" /> Distribute Fast-Track
               </button>
 
               <button
                 type="button"
                 onClick={onOpenRevenueModal}
-                className="cursor-pointer px-6 py-3 bg-black/60 hover:bg-black/90 text-amber-300 border border-amber-500/40 font-bold text-xs uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 transition"
+                className="cursor-pointer w-full px-5 py-3 bg-white/[0.05] hover:bg-white/[0.1] backdrop-blur-md text-indigo-200 border border-[#6366F1]/40 hover:border-indigo-300/60 font-bold text-xs uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 transition whitespace-nowrap"
                 id="btn_home_view_statements_vip"
               >
-                <DollarSign className="w-4 h-4 text-amber-400" /> Instant Royalty Audit
+                <DollarSign className="w-4 h-4 text-[#818CF8]" /> Instant Royalty Audit
               </button>
             </div>
           </div>
@@ -339,23 +387,37 @@ export default function DashboardHome({
           </div>
         </motion.div>
 
-        <motion.div 
+        <motion.div
           whileHover={{ y: -2 }}
-          className={`p-5 rounded-2xl border transition-all overflow-hidden ${isPremiumUser ? 'bg-gradient-to-br from-purple-950/20 via-black to-slate-900/80 border-purple-500/30' : 'bg-white/2 border-white/10 hover:border-[#2F2F2F]'}`}
+          onClick={() => setCurrentTab('new-release')}
+          className={`relative p-5 rounded-2xl border transition-all overflow-hidden cursor-pointer select-none group ${
+            isPremiumUser
+              ? 'bg-[#070812] border-[#6366F1]/35 hover:border-[#818CF8]/60 shadow-[0_12px_36px_-15px_rgba(99,102,241,0.4)]'
+              : 'bg-white/2 border-white/10 hover:border-[#6366F1]/40'
+          }`}
           id="metric_distribution_speed"
+          title="Start a new release distribution"
         >
+          {isPremiumUser && (
+            <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-[#818CF8]/70 to-transparent pointer-events-none" />
+          )}
           <div className="flex items-center justify-between text-gray-400 mb-3">
-            <span className="text-[9px] font-bold uppercase tracking-widest text-gray-400">System Pipeline</span>
-            <div className="p-1.5 rounded bg-purple-500/10 text-purple-400">
-              <CheckCircle className="w-4 h-4" />
+            <span className="text-[9px] font-bold uppercase tracking-widest text-gray-400 group-hover:text-indigo-200 transition-colors">
+              Delivery Speed
+            </span>
+            <div className="p-1.5 rounded-lg bg-[#6366F1]/15 text-[#818CF8] group-hover:scale-110 transition-transform">
+              <Zap className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tighter flex items-baseline gap-1 truncate break-all">
-            <span>{isPremiumUser ? 'FAST-TRACK' : 'UPTIME'}</span>
+          <div className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight truncate bg-gradient-to-r from-white to-indigo-200 bg-clip-text text-transparent">
+            {isPremiumUser ? '24H Express' : currentUser.plan === 'Pro' ? '48H Priority' : '3–5 Days'}
           </div>
-          <div className="text-[10px] text-emerald-400 mt-2 font-mono uppercase tracking-wider truncate flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-            {isPremiumUser ? '24hr Express Queue Active' : 'Direct Ingestion Operational'}
+          <div className="text-[10px] text-gray-400 mt-2 font-mono uppercase tracking-wider truncate flex items-center gap-1.5">
+            <span className="text-[#818CF8] font-bold">{currentUser.plan} Tier</span>
+            <span>·</span>
+            <span className="tabular-nums">
+              {userReleases.reduce((sum, r) => sum + (r.tracks?.length || 0), 0)} Tracks
+            </span>
           </div>
         </motion.div>
       </motion.div>
