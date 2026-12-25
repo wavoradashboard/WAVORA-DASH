@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { 
   Plus, 
@@ -14,7 +15,8 @@ import {
   HelpCircle,
   Compass,
   X,
-  Users
+  Users,
+  UserPlus
 } from 'lucide-react';
 import { User, Release, ReleaseTrack, ArtistProfile, Label } from '../types';
 import { supabase, safeGetSession } from '../supabase';
@@ -91,16 +93,24 @@ interface NewReleaseWizardProps {
   managedArtists: ArtistProfile[];
   managedLabels: Label[];
   onSubmitRelease: (release: Release) => void;
+  onAddArtist?: (profile: ArtistProfile) => Promise<void> | void;
   setCurrentTab: (tab: string) => void;
   editingRelease?: Release | null;
   onCancelEdit?: () => void;
 }
+
+type QuickArtistTarget =
+  | { scope: 'release-primary' }
+  | { scope: 'release-feature' }
+  | { scope: 'track-main'; trackIdx: number }
+  | { scope: 'track-feature'; trackIdx: number };
 
 export default function NewReleaseWizard({
   currentUser,
   managedArtists,
   managedLabels,
   onSubmitRelease,
+  onAddArtist,
   setCurrentTab,
   editingRelease,
   onCancelEdit,
@@ -108,40 +118,6 @@ export default function NewReleaseWizard({
   const isAppAdmin = currentUser.email.toLowerCase() === 'admin@g.g' || currentUser.email.toLowerCase() === 'wavoralive@gmail.com' || currentUser.email.toLowerCase() === 'wavoradashboard@gmail.com';
   const filteredArtists = managedArtists.filter(art => art.email === currentUser.email);
   const filteredLabels = managedLabels.filter(lbl => isAppAdmin || lbl.email === currentUser.email);
-
-  if (filteredArtists.length === 0) {
-    return (
-      <motion.div 
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="p-12 text-center bg-[#0f1424] rounded-3xl border border-slate-900 shadow-2xl space-y-6 max-w-2xl mx-auto my-12"
-      >
-        <div className="w-20 h-20 bg-amber-500/10 rounded-full flex items-center justify-center mx-auto border border-amber-500/20">
-          <Users className="w-10 h-10 text-amber-500" />
-        </div>
-        <div className="space-y-2">
-          <h2 className="text-2xl font-black text-white uppercase tracking-tighter">Artist Profile Required</h2>
-          <p className="text-slate-400 text-sm leading-relaxed">
-            To maintain metadata compliance across digital platforms, you must configure your artist profile details (links, bio, etc.) before initiating a new release.
-          </p>
-        </div>
-        <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <button 
-            onClick={() => setCurrentTab('manage-artists')}
-            className="w-full sm:w-auto px-8 py-3 bg-[#6366F1] hover:bg-[#818CF8] text-black font-black rounded-xl transition active:scale-95 flex items-center justify-center gap-2 uppercase tracking-tight text-xs cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" /> Add My Artist Profile
-          </button>
-          <button 
-            onClick={() => setCurrentTab('home')}
-            className="w-full sm:w-auto px-8 py-3 bg-transparent hover:bg-white/5 text-gray-400 font-bold rounded-xl transition border border-slate-800 uppercase tracking-tight text-xs cursor-pointer"
-          >
-            Return to Dashboard
-          </button>
-        </div>
-      </motion.div>
-    );
-  }
 
   const isFree = currentUser.plan === 'Free';
   const isBasic = currentUser.plan === 'Basic';
@@ -288,6 +264,125 @@ export default function NewReleaseWizard({
 
   // Cover Art Preview for UI
   const [coverArtPreview, setCoverArtPreview] = useState('');
+
+  // Quick Add Artist Popup Modal State (syncs straight to Manage Artists)
+  const [quickAddTarget, setQuickAddTarget] = useState<QuickArtistTarget | null>(null);
+  const [quickArtistName, setQuickArtistName] = useState('');
+  const [quickHasSpotify, setQuickHasSpotify] = useState<'yes' | 'no'>('no');
+  const [quickHasApple, setQuickHasApple] = useState<'yes' | 'no'>('no');
+  const [quickSpotifyLink, setQuickSpotifyLink] = useState('');
+  const [quickAppleLink, setQuickAppleLink] = useState('');
+  const [quickInstagramLink, setQuickInstagramLink] = useState('');
+  const [quickArtistError, setQuickArtistError] = useState('');
+  const [quickArtistSaving, setQuickArtistSaving] = useState(false);
+
+  useEffect(() => {
+    if (!quickAddTarget) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !quickArtistSaving) {
+        setQuickAddTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [quickAddTarget, quickArtistSaving]);
+
+  const openQuickAddArtistModal = (target: QuickArtistTarget) => {
+    setQuickArtistName(filteredArtists.length === 0 ? currentUser.artistName : '');
+    setQuickHasSpotify('no');
+    setQuickHasApple('no');
+    setQuickSpotifyLink('');
+    setQuickAppleLink('');
+    setQuickInstagramLink('');
+    setQuickArtistError('');
+    setQuickAddTarget(target);
+  };
+
+  const handleQuickAddArtistSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAddTarget || quickArtistSaving) return;
+
+    const trimmedName = quickArtistName.trim();
+    if (!trimmedName) {
+      setQuickArtistError('Artist Name / Studio Alias is required.');
+      return;
+    }
+    if (quickHasSpotify === 'yes' && !quickSpotifyLink.trim()) {
+      setQuickArtistError('Enter your Spotify Artist Profile URL or select No.');
+      return;
+    }
+    if (quickHasApple === 'yes' && !quickAppleLink.trim()) {
+      setQuickArtistError('Enter your Apple Music Artist Profile URL or select No.');
+      return;
+    }
+    if (!quickInstagramLink.trim()) {
+      setQuickArtistError('Instagram link is required.');
+      return;
+    }
+
+    const alreadyExists = filteredArtists.some(
+      (art) => art.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (alreadyExists) {
+      setQuickArtistError('This artist already exists in Manage Artists. Select them from the dropdown.');
+      return;
+    }
+
+    if (!onAddArtist) {
+      setQuickArtistError('Artist registration handler is unavailable.');
+      return;
+    }
+
+    setQuickArtistError('');
+    setQuickArtistSaving(true);
+    try {
+      const profile: ArtistProfile = {
+        id: `art-${Date.now()}`,
+        email: currentUser.email,
+        name: trimmedName,
+        spotifyLink: quickHasSpotify === 'yes' ? quickSpotifyLink.trim() : 'NONE',
+        appleMusicLink: quickHasApple === 'yes' ? quickAppleLink.trim() : 'NONE',
+        instagramLink: quickInstagramLink.trim(),
+      };
+
+      await onAddArtist(profile);
+
+      // Auto-select newly added artist into the release/track slot where modal was triggered
+      if (quickAddTarget.scope === 'release-primary') {
+        setPrimaryArtists((prev) => (prev.includes(trimmedName) ? prev : [...prev, trimmedName]));
+        setOtherArtists((prev) => prev.filter((name) => name !== trimmedName));
+      } else if (quickAddTarget.scope === 'release-feature') {
+        setFeatureArtists((prev) =>
+          prev.includes(trimmedName) || primaryArtists.includes(trimmedName) ? prev : [...prev, trimmedName]
+        );
+      } else if (quickAddTarget.scope === 'track-main') {
+        const targetTrack = trackList[quickAddTarget.trackIdx];
+        if (targetTrack) {
+          const current = targetTrack.mainArtistName
+            .split(',')
+            .map((a) => a.trim())
+            .filter(Boolean);
+          if (!current.includes(trimmedName)) {
+            handleTrackFieldChange(quickAddTarget.trackIdx, 'mainArtistName', [...current, trimmedName].join(', '));
+          }
+        }
+      } else if (quickAddTarget.scope === 'track-feature') {
+        const targetTrack = trackList[quickAddTarget.trackIdx];
+        if (targetTrack) {
+          const current = targetTrack.featureArtists || [];
+          if (!current.includes(trimmedName)) {
+            handleTrackFieldChange(quickAddTarget.trackIdx, 'featureArtists', [...current, trimmedName]);
+          }
+        }
+      }
+
+      setQuickAddTarget(null);
+    } catch (err: any) {
+      setQuickArtistError(err?.message || 'Failed to add artist. Please try again.');
+    } finally {
+      setQuickArtistSaving(false);
+    }
+  };
 
   // Cover image validator mock/simulation
   const handleCoverArtChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -643,6 +738,234 @@ export default function NewReleaseWizard({
     setArtworkWarning('');
   };
 
+  const quickAddArtistPortal =
+    quickAddTarget &&
+    typeof document !== 'undefined' &&
+    createPortal(
+      <div
+        className="fixed inset-0 z-[999] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+        id="quick_add_artist_overlay"
+        onClick={() => !quickArtistSaving && setQuickAddTarget(null)}
+      >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96, y: 10 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          onClick={(e) => e.stopPropagation()}
+          className="bg-[#0a0f1d] border border-white/15 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden"
+          id="quick_add_artist_modal"
+        >
+          <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#6366F1]/15 border border-[#6366F1]/30 flex items-center justify-center shrink-0">
+                <UserPlus className="w-4 h-4 text-[#818CF8]" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight truncate">
+                  Quick Add Artist
+                </h3>
+                <p className="text-[10px] text-slate-400 truncate">
+                  Saves directly to Manage Artists & selects for this release
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => !quickArtistSaving && setQuickAddTarget(null)}
+              aria-label="Close Quick Add Artist"
+              className="w-8 h-8 rounded-xl bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-300 border border-white/10 flex items-center justify-center cursor-pointer transition shrink-0"
+              id="btn_close_quick_add_artist"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleQuickAddArtistSubmit} className="p-4 sm:p-5 space-y-4">
+            {quickArtistError && (
+              <div className="p-2.5 bg-red-950/50 border border-red-500/30 rounded-xl text-[11px] text-red-400 font-semibold flex items-center gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{quickArtistError}</span>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest">
+                Artist Name / Studio Alias *
+              </label>
+              <input
+                type="text"
+                className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#6366F1]"
+                placeholder="e.g. DJ Solar Void"
+                value={quickArtistName}
+                onChange={(e) => setQuickArtistName(e.target.value)}
+                autoFocus
+                id="quick_artist_input_name"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/10">
+                <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                  Spotify ID?
+                </label>
+                <div className="flex gap-3">
+                  {(['yes', 'no'] as const).map((opt) => (
+                    <label key={opt} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="quickHasSpotify"
+                        value={opt}
+                        checked={quickHasSpotify === opt}
+                        onChange={() => setQuickHasSpotify(opt)}
+                        className="w-3.5 h-3.5 text-[#6366F1] bg-slate-900 border-slate-700"
+                      />
+                      <span className="text-xs text-slate-300 capitalize">{opt}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/10">
+                <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                  Apple Music ID?
+                </label>
+                <div className="flex gap-3">
+                  {(['yes', 'no'] as const).map((opt) => (
+                    <label key={opt} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="quickHasApple"
+                        value={opt}
+                        checked={quickHasApple === opt}
+                        onChange={() => setQuickHasApple(opt)}
+                        className="w-3.5 h-3.5 text-[#6366F1] bg-slate-900 border-slate-700"
+                      />
+                      <span className="text-xs text-slate-300 capitalize">{opt}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {quickHasSpotify === 'yes' && (
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest">
+                  Spotify Artist Profile URL
+                </label>
+                <input
+                  type="url"
+                  className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#6366F1]"
+                  placeholder="https://open.spotify.com/artist/..."
+                  value={quickSpotifyLink}
+                  onChange={(e) => setQuickSpotifyLink(e.target.value)}
+                  id="quick_artist_input_spotify"
+                />
+              </div>
+            )}
+
+            {quickHasApple === 'yes' && (
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest">
+                  Apple Music Artist Profile URL
+                </label>
+                <input
+                  type="url"
+                  className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#6366F1]"
+                  placeholder="https://music.apple.com/artist/..."
+                  value={quickAppleLink}
+                  onChange={(e) => setQuickAppleLink(e.target.value)}
+                  id="quick_artist_input_apple"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest">
+                Instagram Handler Link *
+              </label>
+              <input
+                type="url"
+                required
+                className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#6366F1]"
+                placeholder="https://instagram.com/..."
+                value={quickInstagramLink}
+                onChange={(e) => setQuickInstagramLink(e.target.value)}
+                id="quick_artist_input_instagram"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                disabled={quickArtistSaving}
+                onClick={() => setQuickAddTarget(null)}
+                className="px-4 py-2.5 bg-white/5 hover:bg-white/10 text-gray-300 font-bold rounded-xl text-xs cursor-pointer transition border border-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={quickArtistSaving}
+                className="flex-1 py-2.5 px-4 bg-[#6366F1] hover:bg-[#818CF8] disabled:opacity-60 text-black font-black rounded-xl text-xs uppercase tracking-tight cursor-pointer transition flex items-center justify-center gap-1.5"
+                id="btn_submit_quick_add_artist"
+              >
+                <Plus className="w-4 h-4" />
+                {quickArtistSaving ? 'Saving Artist...' : 'Save & Add to Release'}
+              </button>
+            </div>
+          </form>
+        </motion.div>
+      </div>,
+      document.body
+    );
+
+  if (filteredArtists.length === 0) {
+    return (
+      <>
+        <motion.div 
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-12 text-center bg-[#0f1424] rounded-3xl border border-slate-900 shadow-2xl space-y-6 max-w-2xl mx-auto my-12"
+        >
+          <div className="w-20 h-20 bg-amber-500/10 rounded-full flex items-center justify-center mx-auto border border-amber-500/20">
+            <Users className="w-10 h-10 text-amber-500" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-2xl font-black text-white uppercase tracking-tighter">Artist Profile Required</h2>
+            <p className="text-slate-400 text-sm leading-relaxed">
+              To maintain metadata compliance across digital platforms, you must configure your artist profile details (links, bio, etc.) before initiating a new release.
+            </p>
+          </div>
+          <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+            {onAddArtist ? (
+              <button 
+                type="button"
+                onClick={() => openQuickAddArtistModal({ scope: 'release-primary' })}
+                className="w-full sm:w-auto px-8 py-3 bg-[#6366F1] hover:bg-[#818CF8] text-black font-black rounded-xl transition active:scale-95 flex items-center justify-center gap-2 uppercase tracking-tight text-xs cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" /> Quick Add Artist
+              </button>
+            ) : null}
+            <button 
+              type="button"
+              onClick={() => setCurrentTab('manage-artists')}
+              className="w-full sm:w-auto px-8 py-3 bg-white/10 hover:bg-white/15 text-white font-bold rounded-xl transition active:scale-95 flex items-center justify-center gap-2 uppercase tracking-tight text-xs cursor-pointer border border-white/10"
+            >
+              <Sparkles className="w-4 h-4" /> Open Manage Artists
+            </button>
+            <button 
+              type="button"
+              onClick={() => setCurrentTab('home')}
+              className="w-full sm:w-auto px-8 py-3 bg-transparent hover:bg-white/5 text-gray-400 font-bold rounded-xl transition border border-slate-800 uppercase tracking-tight text-xs cursor-pointer"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </motion.div>
+        {quickAddArtistPortal}
+      </>
+    );
+  }
+
   if (submittedRelease) {
     return (
       <ReleaseSuccessView
@@ -844,6 +1167,17 @@ export default function NewReleaseWizard({
                         ))
                       }
                     </select>
+                    {onAddArtist && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickAddArtistModal({ scope: 'release-primary' })}
+                        className="px-3 py-2 bg-[#6366F1]/15 hover:bg-[#6366F1] text-[#818CF8] hover:text-black border border-[#6366F1]/35 rounded-xl text-[11px] font-black uppercase tracking-tight flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+                        id="btn_quick_add_primary_artist"
+                        title="Create new artist in Manage Artists & add here"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" /> Add Artist
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -897,6 +1231,17 @@ export default function NewReleaseWizard({
                         ))
                       }
                     </select>
+                    {onAddArtist && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickAddArtistModal({ scope: 'release-feature' })}
+                        className="px-3 py-2 bg-[#6366F1]/15 hover:bg-[#6366F1] text-[#818CF8] hover:text-black border border-[#6366F1]/35 rounded-xl text-[11px] font-black uppercase tracking-tight flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+                        id="btn_quick_add_feature_artist"
+                        title="Create new artist in Manage Artists & add as featured"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" /> Add Artist
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1226,23 +1571,36 @@ export default function NewReleaseWizard({
                           </span>
                         ))}
                       </div>
-                      <select
-                        className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-1.5 px-3 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (!val) return;
-                          const current = track.mainArtistName.split(',').map(a => a.trim()).filter(Boolean);
-                          if (!current.includes(val)) {
-                            handleTrackFieldChange(idx, 'mainArtistName', [...current, val].join(', '));
-                          }
-                          e.target.value = '';
-                        }}
-                      >
-                        <option value="">+ Add Main Artist</option>
-                        {managedArtists.map(ma => (
-                          <option key={ma.id} value={ma.name}>{ma.name}</option>
-                        ))}
-                      </select>
+                      <div className="flex gap-1.5">
+                        <select
+                          className="flex-1 bg-[#151c2e] border border-slate-800 rounded-xl py-1.5 px-3 text-xs text-slate-300 focus:outline-none focus:border-blue-500 min-w-0"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            const current = track.mainArtistName.split(',').map(a => a.trim()).filter(Boolean);
+                            if (!current.includes(val)) {
+                              handleTrackFieldChange(idx, 'mainArtistName', [...current, val].join(', '));
+                            }
+                            e.target.value = '';
+                          }}
+                        >
+                          <option value="">+ Choose Main Artist</option>
+                          {managedArtists.map(ma => (
+                            <option key={ma.id} value={ma.name}>{ma.name}</option>
+                          ))}
+                        </select>
+                        {onAddArtist && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickAddArtistModal({ scope: 'track-main', trackIdx: idx })}
+                            className="px-2.5 py-1.5 bg-[#6366F1]/15 hover:bg-[#6366F1] text-[#818CF8] hover:text-black border border-[#6366F1]/35 rounded-xl text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition whitespace-nowrap shrink-0"
+                            id={`btn_quick_add_track_${idx}_main_artist`}
+                            title="Add new artist to Manage Artists"
+                          >
+                            <UserPlus className="w-3 h-3" /> Add
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-1">
@@ -1263,23 +1621,36 @@ export default function NewReleaseWizard({
                           </span>
                         ))}
                       </div>
-                      <select
-                        className="w-full bg-[#151c2e] border border-slate-800 rounded-xl py-1.5 px-3 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (!val) return;
-                          const current = track.featureArtists || [];
-                          if (!current.includes(val)) {
-                            handleTrackFieldChange(idx, 'featureArtists', [...current, val]);
-                          }
-                          e.target.value = '';
-                        }}
-                      >
-                        <option value="">+ Add Feature Artist</option>
-                        {managedArtists.map(ma => (
-                          <option key={ma.id} value={ma.name}>{ma.name}</option>
-                        ))}
-                      </select>
+                      <div className="flex gap-1.5">
+                        <select
+                          className="flex-1 bg-[#151c2e] border border-slate-800 rounded-xl py-1.5 px-3 text-xs text-slate-300 focus:outline-none focus:border-blue-500 min-w-0"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            const current = track.featureArtists || [];
+                            if (!current.includes(val)) {
+                              handleTrackFieldChange(idx, 'featureArtists', [...current, val]);
+                            }
+                            e.target.value = '';
+                          }}
+                        >
+                          <option value="">+ Choose Feature Artist</option>
+                          {managedArtists.map(ma => (
+                            <option key={ma.id} value={ma.name}>{ma.name}</option>
+                          ))}
+                        </select>
+                        {onAddArtist && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickAddArtistModal({ scope: 'track-feature', trackIdx: idx })}
+                            className="px-2.5 py-1.5 bg-[#6366F1]/15 hover:bg-[#6366F1] text-[#818CF8] hover:text-black border border-[#6366F1]/35 rounded-xl text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition whitespace-nowrap shrink-0"
+                            id={`btn_quick_add_track_${idx}_feature_artist`}
+                            title="Add new artist to Manage Artists"
+                          >
+                            <UserPlus className="w-3 h-3" /> Add
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-1">
@@ -1686,6 +2057,8 @@ export default function NewReleaseWizard({
           </button>
         )}
       </div>
+
+      {quickAddArtistPortal}
     </div>
   );
 }

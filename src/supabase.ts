@@ -65,7 +65,8 @@ const customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     persistSession: true,
-    autoRefreshToken: false, // Prevent unhandled background token refresh errors when offline
+    storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+    autoRefreshToken: true,
     detectSessionInUrl: false
   },
   global: {

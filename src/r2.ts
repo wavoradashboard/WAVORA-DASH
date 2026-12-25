@@ -72,12 +72,31 @@ export async function getR2FileUrl(storagePath: string, expiresInSeconds: number
   }
 }
 
+export function extractR2Key(pathOrUrl?: string): string | null {
+  if (!pathOrUrl) return null;
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return null;
+  if (R2_PUBLIC_DOMAIN && trimmed.startsWith(`${R2_PUBLIC_DOMAIN}/`)) {
+    return trimmed.slice(R2_PUBLIC_DOMAIN.length + 1).split('?')[0];
+  }
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return null;
+}
+
 /**
  * Delete files from Cloudflare R2
  */
 export async function deleteFilesFromR2(storagePaths: string[]): Promise<void> {
   if (!storagePaths.length) return;
-  const validKeys = storagePaths.filter(p => p && !p.startsWith('http') && !p.startsWith('blob:'));
+  const validKeys = Array.from(
+    new Set(
+      storagePaths
+        .map((p) => extractR2Key(p))
+        .filter((k): k is string => Boolean(k))
+    )
+  );
   if (!validKeys.length) return;
 
   try {

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Users, Search, Edit2, Key, Info, CheckCircle, XCircle } from 'lucide-react';
+import { Users, Search, Edit2, Key, Info, CheckCircle, XCircle, Trash2 } from 'lucide-react';
 import { User, Plan } from '../types';
 import { supabase, safeGetSession } from '../supabase';
 
@@ -9,14 +9,30 @@ interface MemberPoolProps {
   users: User[];
   onImpersonateUser: (user: User) => void;
   onUpdateUser: (email: string, updates: Partial<User>) => void;
+  onDeleteUser?: (email: string) => Promise<void> | void;
 }
 
-export default function MemberPool({ currentUser, users, onImpersonateUser, onUpdateUser }: MemberPoolProps) {
+export default function MemberPool({ currentUser, users, onImpersonateUser, onUpdateUser, onDeleteUser }: MemberPoolProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [planFilter, setPlanFilter] = useState<string>('All');
   const [editingPasswordEmail, setEditingPasswordEmail] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [passwordChangeSuccessEmail, setPasswordChangeSuccessEmail] = useState<string | null>(null);
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+  const [deletingEmail, setDeletingEmail] = useState<string | null>(null);
+
+  const handleConfirmDelete = async (email: string) => {
+    if (!onDeleteUser || deletingEmail) return;
+    setDeletingEmail(email);
+    try {
+      await onDeleteUser(email);
+      setConfirmDeleteEmail(null);
+    } catch (err) {
+      console.error('Failed deleting user from Member Pool:', err);
+    } finally {
+      setDeletingEmail(null);
+    }
+  };
 
   // Group active members (not pending, not admin, not rejected)
   const activeUsers = users.filter(u => u.isApproved === true && u.email.toLowerCase() !== 'admin@g.g' && u.email.toLowerCase() !== 'wavoralive@gmail.com' && u.email.toLowerCase() !== 'wavoradashboard@gmail.com');
@@ -226,12 +242,47 @@ export default function MemberPool({ currentUser, users, onImpersonateUser, onUp
                       </div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => onImpersonateUser(user)}
-                        className="px-3 py-1.5 bg-white hover:bg-gray-200 text-black font-extrabold rounded text-[10px] uppercase tracking-wider cursor-pointer transition shadow-lg inline-flex items-center gap-1.5"
-                      >
-                         Impersonate
-                      </button>
+                      <div className="inline-flex items-center gap-2 justify-end">
+                        <button
+                          type="button"
+                          onClick={() => onImpersonateUser(user)}
+                          className="px-3 py-1.5 bg-white hover:bg-gray-200 text-black font-extrabold rounded text-[10px] uppercase tracking-wider cursor-pointer transition shadow-lg inline-flex items-center gap-1.5"
+                        >
+                           Impersonate
+                        </button>
+                        {onDeleteUser && (
+                          confirmDeleteEmail === user.email ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingEmail === user.email}
+                                onClick={() => handleConfirmDelete(user.email)}
+                                className="px-2.5 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-black rounded text-[10px] uppercase tracking-wider cursor-pointer transition"
+                                id={`btn_confirm_pool_delete_${user.email}`}
+                              >
+                                {deletingEmail === user.email ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEmail(null)}
+                                className="px-2 py-1.5 bg-white/10 hover:bg-white/15 text-gray-300 font-bold rounded text-[10px] uppercase cursor-pointer transition"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEmail(user.email)}
+                              className="px-2.5 py-1.5 bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-500/30 font-bold rounded text-[10px] uppercase tracking-wider cursor-pointer transition inline-flex items-center gap-1"
+                              id={`btn_pool_delete_${user.email}`}
+                              title="Delete User & Associated Data"
+                            >
+                              <Trash2 className="w-3 h-3" /> Delete
+                            </button>
+                          )
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -3,7 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { getStoredData, saveStoredData, AppState } from './data';
 import { User, Release, ArtistProfile, Label, RevenueReport, SupportQuery, OacApplication, TrackStatus, PayoutRequest } from './types';
 import { supabase, isolatedAdminSupabase, safeGetSession } from './supabase';
-import { getR2FileUrl, deleteFilesFromR2, isR2Configured } from './r2';
+import { getR2FileUrl, deleteFilesFromR2, extractR2Key, isR2Configured } from './r2';
+import { sendEmailNotification } from './utils/notificationsApi';
 
 // Importing Tab Components
 import LoginScreen from './components/LoginScreen';
@@ -42,14 +43,63 @@ import {
   Bell
 } from 'lucide-react';
 
+const SESSION_STORAGE_KEY = 'wavora_active_session_v1';
+const ACTIVE_TAB_STORAGE_KEY = 'wavora_active_tab_v1';
+
+const getPersistedSessionUser = (): User | null => {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as User;
+    if (!parsed || typeof parsed.email !== 'string' || !parsed.email.trim()) return null;
+    const { password: _removed, ...safeUser } = parsed;
+    return safeUser;
+  } catch {
+    return null;
+  }
+};
+
+const savePersistedSessionUser = (user: User | null) => {
+  try {
+    if (!user) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    const { password: _removed, ...safeUser } = user;
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(safeUser));
+  } catch {}
+};
+
+const getPersistedTab = (): string | null => {
+  try {
+    return localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const savePersistedTab = (tab: string) => {
+  try {
+    localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+  } catch {}
+};
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>(() => getStoredData());
 
-  // Current session parameters
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  // Current session parameters (restored from localStorage so closing tab keeps artists signed in)
+  const [currentUser, setCurrentUser] = useState<User | null>(() => getPersistedSessionUser());
   const [realAdminUser, setRealAdminUser] = useState<User | null>(null);
   const [isImpersonating, setIsImpersonating] = useState<boolean>(false);
-  const [currentTab, setCurrentTab] = useState<string>('home');
+  const [currentTab, setCurrentTab] = useState<string>(() => {
+    const savedTab = getPersistedTab();
+    if (savedTab) return savedTab;
+    const savedUser = getPersistedSessionUser();
+    const e = savedUser?.email?.toLowerCase();
+    return (e === 'admin@g.g' || e === 'wavoralive@gmail.com' || e === 'wavoradashboard@gmail.com')
+      ? 'admin-panel'
+      : 'home';
+  });
   const [isOpenMobile, setIsOpenMobile] = useState<boolean>(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
@@ -435,7 +485,15 @@ export default function App() {
       const matchEmail = (isImpersonating && currentUser) ? currentUser.email.toLowerCase() : currentLoggedInEmail;
       const updatedUser = uniqueUsers.find(u => u.email.toLowerCase() === matchEmail);
       if (updatedUser) {
+        if (!isImpersonating && !isAdmin && updatedUser.isApproved === false) {
+          savePersistedSessionUser(null);
+          setCurrentUser(null);
+          return;
+        }
         setCurrentUser(updatedUser);
+        if (!isImpersonating) {
+          savePersistedSessionUser(updatedUser);
+        }
       }
     } catch (e) {
       console.error('Data load error:', e);
@@ -444,26 +502,45 @@ export default function App() {
     }
   };
 
-  // Sync session on mount with Supabase Auth so refreshing is fully supported without losing state
+  // Persist currentUser (non-impersonated) and currentTab across tab closes and reloads
   useEffect(() => {
+    if (currentUser && !isImpersonating) {
+      savePersistedSessionUser(currentUser);
+    }
+  }, [currentUser, isImpersonating]);
+
+  useEffect(() => {
+    if (currentUser && !isImpersonating) {
+      savePersistedTab(currentTab);
+    }
+  }, [currentTab, currentUser, isImpersonating]);
+
+  // Sync session on mount with Supabase Auth and/or persisted local session so closing tab keeps artists signed in
+  useEffect(() => {
+    const isAdminEmail = (email?: string) => {
+      const e = email?.toLowerCase();
+      return e === 'admin@g.g' || e === 'wavoralive@gmail.com' || e === 'wavoradashboard@gmail.com';
+    };
+
     const initSupabaseSession = async () => {
       try {
         const { session } = await safeGetSession();
+        const savedUser = getPersistedSessionUser();
+        const savedTab = getPersistedTab();
+
         if (session?.user) {
           const u = session.user;
           const metadata = u.user_metadata || {};
-          
-        const isAppAdmin = (email: string) => email === 'admin@g.g' || email === 'wavoralive@gmail.com' || email === 'wavoradashboard@gmail.com';
 
-        const mappedUser: User = {
+          const mappedUser: User = {
+            id: u.id,
             email: u.email!,
-            artistName: metadata.artistName || u.email!.split('@')[0],
-            plan: metadata.plan || 'Basic',
+            artistName: metadata.artistName || savedUser?.artistName || u.email!.split('@')[0],
+            plan: metadata.plan || savedUser?.plan || 'Basic',
             isApproved: metadata.isApproved !== undefined ? metadata.isApproved : true,
-            registeredAt: u.created_at || new Date().toISOString()
+            registeredAt: u.created_at || savedUser?.registeredAt || new Date().toISOString()
           };
 
-          // Synchronize locally first, then await real data load
           updateState((prev) => {
             const exists = prev.users.some(existing => existing.email.toLowerCase() === mappedUser.email.toLowerCase());
             if (!exists) {
@@ -475,24 +552,20 @@ export default function App() {
             return prev;
           });
 
-          // Fetch fresh data for this user ID
+          setCurrentUser(prev => prev && prev.email.toLowerCase() === mappedUser.email.toLowerCase() ? prev : mappedUser);
+          savePersistedSessionUser(mappedUser);
+
           await loadSupabaseData(mappedUser.email, u.id);
 
-          // Get the user from latest app state after loadSupabaseData
-          setAppState(prev => {
-            const fetchedUser = prev.users.find(user => user.email.toLowerCase() === mappedUser.email.toLowerCase());
-            if (fetchedUser) {
-              setCurrentUser(fetchedUser);
-            } else {
-              setCurrentUser(mappedUser);
-            }
-            return prev;
-          });
-          
-          if (isAppAdmin(mappedUser.email)) {
-            setCurrentTab('admin-panel');
-          } else {
-            setCurrentTab('home');
+          if (!savedTab) {
+            setCurrentTab(isAdminEmail(mappedUser.email) ? 'admin-panel' : 'home');
+          }
+        } else if (savedUser) {
+          // Restore artist/admin session even when Supabase auth token wasn't stored (e.g., direct credential login or token expiry)
+          setCurrentUser(savedUser);
+          await loadSupabaseData(savedUser.email, savedUser.id || 'restored-session');
+          if (!savedTab) {
+            setCurrentTab(isAdminEmail(savedUser.email) ? 'admin-panel' : 'home');
           }
         } else {
           // Pre-populate users list from database so LoginScreen has immediate access to registered accounts
@@ -604,20 +677,18 @@ export default function App() {
   // Auth Callbacks
   const handleLogin = async (user: User) => {
     setCurrentUser(user);
+    savePersistedSessionUser(user);
     setIsImpersonating(false);
     setRealAdminUser(null);
-    const { session } = await safeGetSession();
-    await loadSupabaseData(user.email, session?.user?.id || user.id || 'admin-root');
     const isAppAdmin = (email?: string) => {
       const e = email?.toLowerCase();
       return e === 'admin@g.g' || e === 'wavoralive@gmail.com' || e === 'wavoradashboard@gmail.com';
     };
-
-    if (isAppAdmin(user.email)) {
-      setCurrentTab('admin-panel');
-    } else {
-      setCurrentTab('home');
-    }
+    const defaultTab = isAppAdmin(user.email) ? 'admin-panel' : 'home';
+    setCurrentTab(defaultTab);
+    savePersistedTab(defaultTab);
+    const { session } = await safeGetSession();
+    await loadSupabaseData(user.email, session?.user?.id || user.id || 'admin-root');
   };
 
   const handleRegister = (newUser: User) => {
@@ -633,6 +704,10 @@ export default function App() {
     } catch (e) {
       console.error('Signout Error:', e);
     }
+    savePersistedSessionUser(null);
+    try {
+      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+    } catch {}
     setCurrentUser(null);
     setRealAdminUser(null);
     setIsImpersonating(false);
@@ -667,6 +742,82 @@ export default function App() {
     updateState((prev) => ({
       ...prev,
       users: prev.users.filter((u) => u.email !== email),
+    }));
+  };
+
+  const handleDeleteUser = async (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || isAppAdmin(cleanEmail)) return;
+
+    const targetUser = appState.users.find((u) => u.email.toLowerCase() === cleanEmail);
+
+    // 1. Delete all releases owned by this user (cleans up R2 + Supabase Storage files and DB rows)
+    const releaseIds = new Set<string>(
+      appState.releases
+        .filter((r) => r.email.toLowerCase() === cleanEmail)
+        .map((r) => r.id)
+    );
+    try {
+      const { data: dbUserReleases } = await supabase
+        .from('releases')
+        .select('id')
+        .ilike('email', cleanEmail);
+      (dbUserReleases || []).forEach((row: any) => {
+        if (row?.id) releaseIds.add(String(row.id));
+      });
+    } catch (e) {
+      console.warn('Could not query user releases prior to user deletion:', e);
+    }
+
+    for (const relId of releaseIds) {
+      await handleDeleteRelease(relId);
+    }
+
+    // 2. Clean up child tables owned by this user
+    const relatedTables = [
+      'artists',
+      'labels',
+      'revenue_reports',
+      'support_queries',
+      'oac_applications',
+      'payout_requests'
+    ];
+    for (const table of relatedTables) {
+      try {
+        await supabase.from(table).delete().ilike('email', cleanEmail);
+      } catch (e) {
+        console.warn(`Failed deleting user records from ${table}:`, e);
+      }
+    }
+
+    // 3. Delete the user record from Supabase 'users' table
+    try {
+      const { error } = await supabase.from('users').delete().ilike('email', cleanEmail);
+      if (error && targetUser?.id) {
+        await supabase.from('users').delete().eq('id', targetUser.id);
+      }
+    } catch (e) {
+      console.warn('Supabase user deletion failed, updating local state only:', e);
+    }
+
+    // 4. Exit impersonation if admin was inspecting this user
+    if (isImpersonating && currentUser?.email.toLowerCase() === cleanEmail && realAdminUser) {
+      setCurrentUser(realAdminUser);
+      setRealAdminUser(null);
+      setIsImpersonating(false);
+    }
+
+    // 5. Remove user and all associated data from local app state
+    updateState((prev) => ({
+      ...prev,
+      users: prev.users.filter((u) => u.email.toLowerCase() !== cleanEmail),
+      artists: prev.artists.filter((a) => a.email.toLowerCase() !== cleanEmail),
+      labels: prev.labels.filter((l) => l.email.toLowerCase() !== cleanEmail),
+      releases: prev.releases.filter((r) => r.email.toLowerCase() !== cleanEmail),
+      revenueReports: prev.revenueReports.filter((rev) => rev.email.toLowerCase() !== cleanEmail),
+      queries: prev.queries.filter((q) => q.email.toLowerCase() !== cleanEmail),
+      oacApplications: prev.oacApplications.filter((o) => o.email.toLowerCase() !== cleanEmail),
+      payoutRequests: (prev.payoutRequests || []).filter((p) => p.email.toLowerCase() !== cleanEmail),
     }));
   };
 
@@ -727,7 +878,27 @@ export default function App() {
         users: [...prev.users, newUser],
       }));
 
-      return { success: true, message: 'User account created and pre-approved!' };
+      const emailRes = await sendEmailNotification({
+        type: 'member_created',
+        recipientEmail: newUser.email,
+        artistName: newUser.artistName,
+        plan: newUser.plan,
+        password: newUser.password || 'password',
+      });
+
+      if (emailRes.sent) {
+        return { success: true, message: 'User account created, pre-approved, and login credentials emailed!' };
+      }
+      if (emailRes.skipped) {
+        return {
+          success: true,
+          message: 'User account created & pre-approved! (Configure Resend Secrets to email credentials automatically.)',
+        };
+      }
+      return {
+        success: true,
+        message: `User account created & pre-approved! (Welcome email failed: ${emailRes.error || 'Unknown error'})`,
+      };
     } catch (err: any) {
       return { success: false, message: 'Supabase link failure: ' + (err.message || err) };
     }
@@ -742,6 +913,8 @@ export default function App() {
     } catch (e) {
       console.warn("Release update failed, updating locally only:", e);
     }
+
+    const targetRelease = appState.releases.find((r) => r.id === releaseId);
     updateState((prev) => ({
       ...prev,
       releases: prev.releases.map((r) => 
@@ -750,6 +923,33 @@ export default function App() {
           : r
       ),
     }));
+
+    if (targetRelease?.email) {
+      if (status === 'Approved') {
+        void sendEmailNotification({
+          type: 'release_approved',
+          recipientEmail: targetRelease.email,
+          artistName: targetRelease.mainArtistName || 'Artist',
+          albumName: targetRelease.albumName || 'Your Release',
+          releaseDate: targetRelease.releaseDate,
+        });
+      } else if (status === 'Rejected') {
+        void sendEmailNotification({
+          type: 'release_rejected',
+          recipientEmail: targetRelease.email,
+          artistName: targetRelease.mainArtistName || 'Artist',
+          albumName: targetRelease.albumName || 'Your Release',
+          feedback: feedback || targetRelease.feedback,
+        });
+      } else if (status === 'Live') {
+        void sendEmailNotification({
+          type: 'release_live',
+          recipientEmail: targetRelease.email,
+          artistName: targetRelease.mainArtistName || 'Artist',
+          albumName: targetRelease.albumName || 'Your Release',
+        });
+      }
+    }
   };
 
   const handleUpdateRelease = async (releaseId: string, updates: Partial<Release>) => {
@@ -1373,45 +1573,85 @@ export default function App() {
   };
 
   const handleDeleteRelease = async (id: string) => {
-    // 1. Fetch the release to get its file paths
-    const releaseToDelete = appState.releases.find(r => r.id === id);
-    if (releaseToDelete) {
-      const filesToDelete: string[] = [];
-      
-      // Cover Art
-      if (releaseToDelete.coverArtUrl && !releaseToDelete.coverArtUrl.startsWith('http')) {
-        filesToDelete.push(releaseToDelete.coverArtUrl);
+    const resolveStorageKey = (raw?: string): string | null => {
+      if (!raw) return null;
+      const r2Key = extractR2Key(raw);
+      if (r2Key && r2Key.includes('/')) return r2Key;
+      const supabaseMarker = '/storage/v1/object/';
+      if (raw.includes(supabaseMarker)) {
+        const afterMarker = raw.split('/app-files/')[1];
+        if (afterMarker) return decodeURIComponent(afterMarker.split('?')[0]);
       }
-      
-      // Audio files
-      if (releaseToDelete.tracks) {
+      return null;
+    };
+
+    // 1. Fetch the release (from local state or fallback DB query) to get its file paths
+    let releaseToDelete = appState.releases.find(r => r.id === id);
+    if (!releaseToDelete) {
+      try {
+        const { data } = await supabase.from('releases').select('*').eq('id', id).maybeSingle();
+        if (data) {
+          releaseToDelete = {
+            id: data.id,
+            email: data.email || '',
+            albumName: data.album_name || '',
+            type: data.type || 'Single',
+            mainArtistName: data.main_artist_name || '',
+            featureArtists: [],
+            otherArtists: [],
+            language: data.language || '',
+            contentType: data.content_type || '',
+            numTracks: data.num_tracks || 0,
+            genre: data.genre || '',
+            subGenre: data.sub_genre || '',
+            releaseDate: data.release_date || '',
+            coverArtUrl: data.cover_art_url || '',
+            tracks: Array.isArray(data.tracks) ? data.tracks : [],
+            status: data.status || 'Submitted',
+            submittedAt: data.submitted_at || ''
+          };
+        }
+      } catch (e) {
+        console.warn('Could not fetch release metadata prior to deletion:', e);
+      }
+    }
+
+    if (releaseToDelete) {
+      const filesToDeleteSet = new Set<string>();
+
+      const coverKey = resolveStorageKey(releaseToDelete.coverArtUrl) || resolveStorageKey(releaseToDelete.coverArtSignedUrl);
+      if (coverKey) filesToDeleteSet.add(coverKey);
+
+      if (Array.isArray(releaseToDelete.tracks)) {
         releaseToDelete.tracks.forEach(track => {
-          if (track.audioFileName && !track.audioFileName.startsWith('http') && track.audioFileName.includes('/audio/')) {
-            filesToDelete.push(track.audioFileName);
-          }
+          const audioKey = resolveStorageKey(track.audioFileName) || resolveStorageKey(track.audioSignedUrl);
+          if (audioKey) filesToDeleteSet.add(audioKey);
         });
       }
-      
-      // Attempt storage deletion
+
+      const filesToDelete = Array.from(filesToDeleteSet);
       if (filesToDelete.length > 0) {
         try {
           if (isR2Configured) {
             await deleteFilesFromR2(filesToDelete);
           }
           await supabase.storage.from('app-files').remove(filesToDelete);
-        } catch(e) {
-          console.error("Failed to delete storage files", e);
+        } catch (e) {
+          console.error('Failed to delete storage files', e);
         }
       }
     }
 
     // 2. Delete from DB
     try {
-      await supabase.from('releases').delete().eq('id', id);
+      const { error } = await supabase.from('releases').delete().eq('id', id);
+      if (error) {
+        console.error('Supabase release deletion error:', error);
+      }
     } catch (e) {
-      console.warn("Failed deleting release from Supabase, updating locally only:", e);
+      console.warn('Failed deleting release from Supabase, updating locally only:', e);
     }
-    
+
     // 3. Update local state
     updateState((prev) => ({
       ...prev,
@@ -1558,6 +1798,18 @@ export default function App() {
 
     // Trigger crazy music fact celebration modal with submitted release details!
     setSubmittedReleaseFactData({ ...newRelease, coverArtSignedUrl });
+
+    // Dispatch email alert to Admin + submission confirmation to Artist
+    void sendEmailNotification({
+      type: 'release_submitted',
+      recipientEmail: newRelease.email || currentUser?.email || '',
+      artistName: newRelease.mainArtistName || currentUser?.artistName || 'Artist',
+      albumName: newRelease.albumName || 'Untitled Release',
+      releaseType: newRelease.type || 'Single',
+      releaseDate: newRelease.releaseDate || 'TBD',
+      releaseId: newRelease.id,
+      numTracks: newRelease.numTracks || newRelease.tracks?.length || 1,
+    });
   };
 
   const handleSubmitSupportQuery = async (queryText: string) => {
@@ -1743,6 +1995,7 @@ export default function App() {
             managedArtists={artists}
             managedLabels={labels}
             onSubmitRelease={handleSubmitRelease}
+            onAddArtist={handleAddArtist}
             setCurrentTab={setCurrentTab}
             editingRelease={editingRelease}
             onCancelEdit={() => {
@@ -1769,6 +2022,7 @@ export default function App() {
             users={users}
             onImpersonateUser={handleImpersonateUser}
             onUpdateUser={handleUpdateUser}
+            onDeleteUser={handleDeleteUser}
           />
         );
       case 'manage-labels':
@@ -1837,9 +2091,11 @@ export default function App() {
             oacApplications={oacApplications}
             onApproveUser={handleApproveUser}
             onRejectUser={handleRejectUser}
+            onDeleteUser={handleDeleteUser}
             onCreateUser={handleCreateUser}
             onUpdateReleaseStatus={handleUpdateReleaseStatus}
             onUpdateRelease={handleUpdateRelease}
+            onDeleteRelease={handleDeleteRelease}
             onReplySupportQuery={handleReplySupportQuery}
             onUpdateOacStatus={handleUpdateOacStatus}
             onPostRevenue={handlePostRevenue}

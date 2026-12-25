@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   ShieldCheck,
@@ -56,9 +57,11 @@ interface AdminPanelProps {
   oacApplications: OacApplication[];
   onApproveUser: (email: string) => void;
   onRejectUser: (email: string) => void;
+  onDeleteUser?: (email: string) => Promise<void> | void;
   onCreateUser: (newUser: User) => Promise<{ success: boolean; message: string }>;
   onUpdateReleaseStatus: (releaseId: string, status: TrackStatus, feedback?: string) => void;
   onUpdateRelease?: (releaseId: string, updates: Partial<Release>) => void;
+  onDeleteRelease?: (releaseId: string) => Promise<void> | void;
   onReplySupportQuery: (queryId: string, replyText: string) => void;
   onUpdateOacStatus: (oacId: string, status: 'Approved' | 'Rejected') => void;
   onPostRevenue: (email: string, month: string, amount: number, releaseName: string, currency: 'USD' | 'INR') => void;
@@ -197,9 +200,11 @@ export default function AdminPanel({
   oacApplications,
   onApproveUser,
   onRejectUser,
+  onDeleteUser,
   onCreateUser,
   onUpdateReleaseStatus,
   onUpdateRelease,
+  onDeleteRelease,
   onReplySupportQuery,
   onUpdateOacStatus,
   onPostRevenue,
@@ -223,7 +228,7 @@ export default function AdminPanel({
   const [editingTrackIsrcMap, setEditingTrackIsrcMap] = useState<Record<string, string>>({});
 
   // Section-level filters & search
-  const [releaseStageFilter, setReleaseStageFilter] = useState<'all_pending' | 'stage1' | 'stage2' | 'archive'>('all_pending');
+  const [releaseStageFilter, setReleaseStageFilter] = useState<'all_pending' | 'stage1' | 'stage2' | 'rejected' | 'archive'>('all_pending');
   const [payoutStatusFilter, setPayoutStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
   const [legalSearchQuery, setLegalSearchQuery] = useState('');
@@ -234,6 +239,21 @@ export default function AdminPanel({
   const [panelToast, setPanelToast] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [confirmDeleteLabelId, setConfirmDeleteLabelId] = useState<string | null>(null);
   const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
+  const [confirmDeleteReleaseId, setConfirmDeleteReleaseId] = useState<string | null>(null);
+  const [deletingReleaseId, setDeletingReleaseId] = useState<string | null>(null);
+  const [confirmDeleteUserEmail, setConfirmDeleteUserEmail] = useState<string | null>(null);
+  const [deletingUserEmail, setDeletingUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!inspectRelease) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspectRelease(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [inspectRelease]);
 
   const showToast = (text: string, type: 'info' | 'error' = 'info') => {
     setPanelToast({ type, text });
@@ -385,7 +405,44 @@ export default function AdminPanel({
 
   const submittedReleases = releases.filter((r) => r.status === 'Submitted');
   const approvedReleases = releases.filter((r) => r.status === 'Approved');
+  const rejectedReleases = releases.filter((r) => r.status === 'Rejected');
   const processedReleases = releases.filter((r) => r.status === 'Live' || r.status === 'Rejected');
+
+  const handleConfirmDeleteRejected = async (rel: Release) => {
+    if (!onDeleteRelease) return;
+    setDeletingReleaseId(rel.id);
+    try {
+      await onDeleteRelease(rel.id);
+      setConfirmDeleteReleaseId(null);
+      if (inspectRelease?.id === rel.id) {
+        setInspectRelease(null);
+      }
+      showToast(`Deleted "${rel.albumName}" from storage and database.`);
+    } catch (e) {
+      console.error('Failed to delete rejected release:', e);
+      showToast('Failed to delete rejected release.', 'error');
+    } finally {
+      setDeletingReleaseId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async (user: User) => {
+    const deleteFn = onDeleteUser || onRejectUser;
+    if (!deleteFn || deletingUserEmail) return;
+    setDeletingUserEmail(user.email);
+    try {
+      await deleteFn(user.email);
+      setConfirmDeleteUserEmail(null);
+      if (editingLifecycleEmail === user.email) setEditingLifecycleEmail(null);
+      if (editingPasswordUserEmail === user.email) setEditingPasswordUserEmail(null);
+      showToast(`Deleted user "${user.artistName}" (${user.email}) and their data.`);
+    } catch (e) {
+      console.error('Failed to delete user:', e);
+      showToast('Failed to delete user.', 'error');
+    } finally {
+      setDeletingUserEmail(null);
+    }
+  };
 
   const pendingQueries = supportQueries.filter((q) => q.status === 'Pending');
   const pendingOacs = oacApplications.filter((app) => app.status === 'Pending');
@@ -1082,6 +1139,7 @@ export default function AdminPanel({
                     },
                     { id: 'stage1' as const, label: `Stage 1 Audit (${submittedReleases.length})` },
                     { id: 'stage2' as const, label: `Stage 2 Ready (${approvedReleases.length})` },
+                    { id: 'rejected' as const, label: `Rejected (${rejectedReleases.length})` },
                     { id: 'archive' as const, label: `Audit Log (${processedReleases.length})` }
                   ].map((f) => (
                     <button
@@ -1127,60 +1185,100 @@ export default function AdminPanel({
                 </div>
               )}
 
-              {releaseStageFilter === 'archive' && (
-                <div className="bg-white/5 p-5 rounded-2xl border border-white/10 space-y-3">
-                  {processedReleases.length === 0 ? (
-                    <p className="text-xs text-gray-500 py-8 text-center">No processed audit entries yet.</p>
-                  ) : (
-                    processedReleases.map((rel) => (
-                      <div
-                        key={rel.id}
-                        className="p-3.5 bg-black/70 rounded-xl border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-left"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-bold text-white block truncate">
-                            {rel.albumName} — {rel.mainArtistName}
-                          </span>
-                          <span className="text-[10px] text-gray-500 font-mono">
-                            Submitted {new Date(rel.submittedAt).toLocaleDateString()} · Release {rel.releaseDate}
-                          </span>
-                          {rel.feedback && (
-                            <p className="text-[11px] text-[#818CF8] mt-1 font-mono">"{rel.feedback}"</p>
-                          )}
-                        </div>
+              {(releaseStageFilter === 'rejected' || releaseStageFilter === 'archive') && (() => {
+                const listToRender = releaseStageFilter === 'rejected' ? rejectedReleases : processedReleases;
+                return (
+                  <div className="bg-white/5 p-5 rounded-2xl border border-white/10 space-y-3">
+                    {listToRender.length === 0 ? (
+                      <p className="text-xs text-gray-500 py-8 text-center">
+                        {releaseStageFilter === 'rejected'
+                          ? 'No rejected tracks or releases found.'
+                          : 'No processed audit entries yet.'}
+                      </p>
+                    ) : (
+                      listToRender.map((rel) => (
+                        <div
+                          key={rel.id}
+                          className="p-3.5 bg-black/70 rounded-xl border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-left"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold text-white block truncate">
+                              {rel.albumName} — {rel.mainArtistName}
+                            </span>
+                            <span className="text-[10px] text-gray-500 font-mono">
+                              Submitted {new Date(rel.submittedAt).toLocaleDateString()} · Release {rel.releaseDate} · {rel.tracks?.length || 1} track{(rel.tracks?.length || 1) > 1 ? 's' : ''}
+                            </span>
+                            {rel.feedback && (
+                              <p className="text-[11px] text-[#818CF8] mt-1 font-mono">"{rel.feedback}"</p>
+                            )}
+                          </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
-                              rel.status === 'Live'
-                                ? 'bg-indigo-900/30 text-[#818CF8] border border-[#6366F1]/30'
-                                : 'bg-red-950 text-red-400 border border-red-500/20'
-                            }`}
-                          >
-                            {rel.status}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setInspectRelease(rel)}
-                            className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white border border-white/10 rounded-lg text-[10px] font-bold cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
-                            id={`btn_inspect_audit_${rel.id}`}
-                          >
-                            <Eye className="w-3 h-3" /> Specs
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
+                                rel.status === 'Live'
+                                  ? 'bg-indigo-900/30 text-[#818CF8] border border-[#6366F1]/30'
+                                  : 'bg-red-950 text-red-400 border border-red-500/20'
+                              }`}
+                            >
+                              {rel.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setInspectRelease(rel)}
+                              className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white border border-white/10 rounded-lg text-[10px] font-bold cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                              id={`btn_inspect_audit_${rel.id}`}
+                            >
+                              <Eye className="w-3 h-3" /> Specs
+                            </button>
+
+                            {rel.status === 'Rejected' && onDeleteRelease && (
+                              confirmDeleteReleaseId === rel.id ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={deletingReleaseId === rel.id}
+                                    onClick={() => handleConfirmDeleteRejected(rel)}
+                                    className="px-2.5 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white rounded-lg text-[10px] font-black uppercase cursor-pointer transition whitespace-nowrap shrink-0"
+                                    id={`btn_confirm_delete_rejected_${rel.id}`}
+                                  >
+                                    {deletingReleaseId === rel.id ? 'Deleting...' : 'Confirm Delete'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteReleaseId(null)}
+                                    className="px-2.5 py-1.5 bg-white/10 hover:bg-white/15 text-gray-300 rounded-lg text-[10px] font-bold cursor-pointer transition whitespace-nowrap shrink-0"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteReleaseId(rel.id)}
+                                  className="px-3 py-1.5 bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-500/30 rounded-lg text-[10px] font-bold cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                                  id={`btn_delete_rejected_${rel.id}`}
+                                  title="Delete rejected track from storage and database"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete
+                                </button>
+                              )
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
+                      ))
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
           {/* 2. MEMBERS, ACCESS APPROVALS & PROVISIONING */}
           {activeTab === 'users' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start" id="admin_members_section">
-              {/* Left 7 Cols: Pending Approvals + Active Lifecycles & Passwords */}
-              <div className="xl:col-span-7 space-y-5">
+              {/* Left 8 Cols: Pending Approvals + Active Lifecycles & Passwords */}
+              <div className="xl:col-span-8 space-y-5 min-w-0">
                 {pendingUsers.length > 0 && (
                   <div className="bg-white/5 p-5 rounded-2xl border border-amber-500/30 space-y-3 text-left">
                     <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
@@ -1223,28 +1321,32 @@ export default function AdminPanel({
                 )}
 
                 <div className="bg-white/5 p-5 rounded-2xl border border-white/10 text-left space-y-4" id="member_lifecycles_section">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
-                    <div>
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-white/10">
+                    <div className="min-w-0">
                       <h3 className="text-sm font-black uppercase tracking-widest text-[#818CF8] flex items-center gap-2">
-                        <Calendar className="w-4 h-4" /> Member Directory & Lifecycles ({activeUsers.length})
+                        <Calendar className="w-4 h-4 shrink-0" />
+                        <span>Member Directory & Lifecycles</span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#6366F1]/15 border border-[#6366F1]/30 text-[10px] font-mono text-[#818CF8]">
+                          {activeUsers.length}
+                        </span>
                       </h3>
-                      <p className="text-[11px] text-gray-400 mt-0.5">
+                      <p className="text-[11px] text-gray-400 mt-1">
                         Adjust registration dates, subscription expiry, passwords, or inspect member dashboards.
                       </p>
                     </div>
-                    <div className="relative w-full sm:w-56">
+                    <div className="relative w-full md:w-60 shrink-0">
                       <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
                       <input
                         type="text"
-                        placeholder="Filter members..."
+                        placeholder="Filter by artist or email..."
                         value={memberSearchQuery}
                         onChange={(e) => setMemberSearchQuery(e.target.value)}
-                        className="w-full bg-black border border-white/10 rounded-xl py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-gray-600 focus:outline-none focus:border-[#6366F1]"
+                        className="w-full bg-black/80 border border-white/10 rounded-xl py-2 pl-8 pr-3 text-xs text-white placeholder:text-gray-600 focus:outline-none focus:border-[#6366F1] transition"
                       />
                     </div>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-3 max-h-[720px] overflow-y-auto pr-1">
                     {activeUsers
                       .filter(
                         (u) =>
@@ -1265,24 +1367,93 @@ export default function AdminPanel({
                         return (
                           <div
                             key={`lifecycle-${user.email}-${idx}`}
-                            className="p-4 bg-black/70 rounded-xl border border-white/10 space-y-3"
+                            className="p-4 bg-[#070b16]/90 hover:border-[#6366F1]/35 rounded-2xl border border-white/10 space-y-3 transition-colors"
                             id={`lifecycle_card_${user.email}`}
                           >
+                            {/* Top Identity + Primary Access / Delete Row */}
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-bold text-white text-xs truncate">{user.artistName}</span>
-                                  <span className="px-1.5 py-0.5 bg-[#6366F1]/15 border border-[#6366F1]/25 text-[#818CF8] rounded text-[9px] font-black uppercase">
-                                    {user.plan}
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-9 h-9 rounded-xl bg-[#6366F1]/15 border border-[#6366F1]/25 flex items-center justify-center text-[#818CF8] font-black text-xs shrink-0">
+                                  {user.artistName.charAt(0).toUpperCase()}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-white text-xs sm:text-sm truncate">{user.artistName}</span>
+                                    <span className="px-2 py-0.5 bg-[#6366F1]/15 border border-[#6366F1]/30 text-[#818CF8] rounded-md text-[9px] font-black uppercase tracking-wider shrink-0">
+                                      {user.plan}
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] text-gray-400 block font-mono mt-0.5 truncate">
+                                    {user.email}
                                   </span>
                                 </div>
-                                <span className="text-[11px] text-gray-400 block font-mono mt-0.5 truncate">
-                                  {user.email}
-                                </span>
                               </div>
 
-                              {/* Action buttons moved to top-right cluster */}
-                              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                <button
+                                  type="button"
+                                  onClick={() => onImpersonateUser(user)}
+                                  className="px-3 py-1.5 bg-white text-black hover:bg-[#6366F1] font-black rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" /> Access
+                                </button>
+                                {(onDeleteUser || onRejectUser) && (
+                                  confirmDeleteUserEmail === user.email ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={deletingUserEmail === user.email}
+                                        onClick={() => handleConfirmDeleteUser(user)}
+                                        className="px-2.5 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-black rounded-lg text-[10px] uppercase cursor-pointer transition whitespace-nowrap shrink-0"
+                                        id={`btn_confirm_delete_user_${user.email}`}
+                                      >
+                                        {deletingUserEmail === user.email ? 'Deleting...' : 'Confirm'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteUserEmail(null)}
+                                        className="px-2.5 py-1.5 bg-white/10 hover:bg-white/15 text-gray-300 font-bold rounded-lg text-[10px] uppercase cursor-pointer transition whitespace-nowrap shrink-0"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteUserEmail(user.email)}
+                                      className="px-2.5 py-1.5 bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-500/30 font-bold rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                                      id={`btn_delete_user_${user.email}`}
+                                      title="Delete User & Data"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> Delete
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Bottom Lifecycle Dates & Quick Controls Bar */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2.5 border-t border-white/10">
+                              <div className="grid grid-cols-2 gap-4 sm:gap-6 text-[11px] font-mono tabular-nums">
+                                <div>
+                                  <span className="text-gray-500 block uppercase text-[9px] font-sans font-bold">
+                                    Registered
+                                  </span>
+                                  <span className="text-gray-200">
+                                    {user.registeredAt ? new Date(user.registeredAt).toLocaleDateString() : 'N/A'}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-gray-500 block uppercase text-[9px] font-sans font-bold">
+                                    Plan Expiration
+                                  </span>
+                                  <span className="text-[#818CF8] font-bold">
+                                    {user.planEndDate ? new Date(user.planEndDate).toLocaleDateString() : 'Indefinite'}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1295,10 +1466,14 @@ export default function AdminPanel({
                                       setEditEndDateValue(endDateFormatted);
                                     }
                                   }}
-                                  className="px-2.5 py-1 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-bold rounded-lg text-[10px] uppercase cursor-pointer transition whitespace-nowrap shrink-0"
+                                  className={`px-3 py-1.5 border font-bold rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                                    isEditingDates
+                                      ? 'bg-[#6366F1]/20 border-[#6366F1]/40 text-[#818CF8]'
+                                      : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300'
+                                  }`}
                                   id={`btn_edit_lifecycle_${user.email}`}
                                 >
-                                  {isEditingDates ? 'Close Dates' : 'Dates'}
+                                  <Calendar className="w-3 h-3" /> {isEditingDates ? 'Close Dates' : 'Edit Dates'}
                                 </button>
                                 <button
                                   type="button"
@@ -1311,36 +1486,14 @@ export default function AdminPanel({
                                       setNewPasswordValue('');
                                     }
                                   }}
-                                  className="px-2.5 py-1 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-bold rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
+                                  className={`px-3 py-1.5 border font-bold rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                                    isEditingPwd
+                                      ? 'bg-[#6366F1]/20 border-[#6366F1]/40 text-[#818CF8]'
+                                      : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300'
+                                  }`}
                                 >
                                   <KeyRound className="w-3 h-3" /> {isEditingPwd ? 'Close' : 'Password'}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onImpersonateUser(user)}
-                                  className="px-2.5 py-1 bg-white text-black hover:bg-[#6366F1] font-black rounded-lg text-[10px] uppercase cursor-pointer transition flex items-center gap-1 whitespace-nowrap shrink-0"
-                                >
-                                  <ArrowUpRight className="w-3 h-3" /> Access
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4 text-[11px] pt-2 border-t border-white/10 font-mono tabular-nums">
-                              <div>
-                                <span className="text-gray-500 block uppercase text-[9px] font-sans font-bold">
-                                  Registered
-                                </span>
-                                <span className="text-gray-300">
-                                  {user.registeredAt ? new Date(user.registeredAt).toLocaleDateString() : 'N/A'}
-                                </span>
-                              </div>
-                              <div>
-                                <span className="text-gray-500 block uppercase text-[9px] font-sans font-bold">
-                                  Plan Expiration
-                                </span>
-                                <span className="text-[#818CF8] font-bold">
-                                  {user.planEndDate ? new Date(user.planEndDate).toLocaleDateString() : 'Indefinite'}
-                                </span>
                               </div>
                             </div>
 
@@ -1424,8 +1577,8 @@ export default function AdminPanel({
                 </div>
               </div>
 
-              {/* Right 5 Cols: Provision Artist Side Panel */}
-              <div className="xl:col-span-5 bg-white/5 p-5 rounded-2xl border border-white/10 space-y-4 text-left xl:sticky xl:top-4">
+              {/* Right 4 Cols: Provision Artist Side Panel */}
+              <div className="xl:col-span-4 bg-white/5 p-5 rounded-2xl border border-white/10 space-y-4 text-left xl:sticky xl:top-4">
                 <div>
                   <h3 className="text-sm font-black uppercase tracking-widest text-[#818CF8]">
                     Provision New Member
@@ -1436,7 +1589,7 @@ export default function AdminPanel({
                 </div>
 
                 <form onSubmit={handleCreateUserSubmit} className="space-y-3.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="block text-[9px] font-bold text-gray-500 uppercase tracking-widest">
                         Artist / Band Name
@@ -2753,54 +2906,90 @@ export default function AdminPanel({
       </div>
 
       {/* FULL METADATA SPECS INSPECTOR MODAL */}
-      {inspectRelease && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-2 sm:p-4"
-          id="metadata_specs_inspector_overlay"
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.97, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="bg-[#0a0f1d] border border-white/15 rounded-3xl w-full max-w-5xl flex flex-col h-full max-h-[95vh] relative overflow-hidden"
-            id="metadata_specs_inspector_modal"
+      {inspectRelease &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[999] bg-black/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+            id="metadata_specs_inspector_overlay"
+            onClick={() => setInspectRelease(null)}
           >
-            {/* Sticky Modal Header with Direct Download & Close Actions */}
-            <div className="p-4 bg-[#0a0f1d] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 z-20">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 bg-[#6366F1]/15 rounded-xl flex items-center justify-center shrink-0">
-                  <Disc className="w-5 h-5 text-[#818CF8]" />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#0a0f1d] border border-white/15 rounded-3xl w-full max-w-5xl flex flex-col max-h-[92vh] relative overflow-hidden shadow-2xl"
+              id="metadata_specs_inspector_modal"
+            >
+              {/* Sticky Modal Header with Direct Download & Close Actions */}
+              <div className="p-4 bg-[#0a0f1d] border-b border-white/10 flex items-start sm:items-center justify-between gap-3 z-20 shrink-0">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-9 h-9 bg-[#6366F1]/15 rounded-xl flex items-center justify-center shrink-0">
+                    <Disc className="w-5 h-5 text-[#818CF8]" />
+                  </div>
+                  <div className="text-left min-w-0">
+                    <h3 className="text-sm font-black text-white uppercase tracking-tight truncate">
+                      {inspectRelease.albumName} · Asset Audit
+                    </h3>
+                    <p className="text-[10px] text-gray-400 font-mono truncate">
+                      ID: <span className="text-amber-400 font-bold">{inspectRelease.id}</span> · Status:{' '}
+                      <span className="text-[#818CF8] font-bold">{inspectRelease.status}</span>
+                    </p>
+                  </div>
                 </div>
-                <div className="text-left min-w-0">
-                  <h3 className="text-sm font-black text-white uppercase tracking-tight truncate">
-                    {inspectRelease.albumName} · Asset Audit
-                  </h3>
-                  <p className="text-[10px] text-gray-400 font-mono truncate">
-                    ID: <span className="text-amber-400 font-bold">{inspectRelease.id}</span> · Status:{' '}
-                    <span className="text-[#818CF8] font-bold">{inspectRelease.status}</span>
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {inspectRelease.coverArtUrl && (
+                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                  {inspectRelease.status === 'Rejected' && onDeleteRelease && (
+                    confirmDeleteReleaseId === inspectRelease.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingReleaseId === inspectRelease.id}
+                          onClick={() => handleConfirmDeleteRejected(inspectRelease)}
+                          className="px-3 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-black rounded-xl text-[11px] uppercase tracking-tight cursor-pointer transition whitespace-nowrap"
+                        >
+                          {deletingReleaseId === inspectRelease.id ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteReleaseId(null)}
+                          className="px-3 py-1.5 bg-white/10 hover:bg-white/15 text-gray-300 font-bold rounded-xl text-[11px] uppercase cursor-pointer transition whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteReleaseId(inspectRelease.id)}
+                        className="px-3 py-1.5 bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-500/30 font-bold rounded-xl text-[11px] uppercase tracking-tight flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete Rejected
+                      </button>
+                    )
+                  )}
+                  {inspectRelease.coverArtUrl && (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadFile(inspectRelease.coverArtUrl!)}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-[11px] uppercase tracking-tight flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" /> Download Cover
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onDownloadFile(inspectRelease.coverArtUrl!)}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-[11px] uppercase tracking-tight flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                    onClick={() => setInspectRelease(null)}
+                    aria-label="Close Track Specs"
+                    title="Close (Esc)"
+                    className="w-9 h-9 sm:w-auto sm:px-3.5 sm:py-1.5 bg-red-500/15 hover:bg-red-500 text-red-200 hover:text-white border border-red-500/40 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1.5 cursor-pointer uppercase whitespace-nowrap shrink-0"
+                    id="btn_close_inspector_modal"
                   >
-                    <PlusCircle className="w-3.5 h-3.5" /> Download Cover
+                    <X className="w-4 h-4 stroke-[2.5]" />
+                    <span className="hidden sm:inline">Close</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setInspectRelease(null)}
-                  className="px-3.5 py-1.5 bg-white/5 hover:bg-red-500/15 text-gray-300 hover:text-red-300 border border-white/10 rounded-xl text-[11px] font-black transition flex items-center gap-1.5 cursor-pointer uppercase whitespace-nowrap"
-                  id="btn_close_inspector_modal"
-                >
-                  <X className="w-4 h-4" /> Close
-                </button>
+                </div>
               </div>
-            </div>
 
             {/* Modal Content */}
             <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6 text-left">
@@ -3049,8 +3238,9 @@ export default function AdminPanel({
               </div>
             </div>
           </motion.div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 }
